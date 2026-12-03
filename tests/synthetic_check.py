@@ -37815,6 +37815,186 @@ def t544_private_business_stays_out_of_company_outputs():
           "지시문 사본 제외 · 못읽음을 깨끗이라 안 함 · 보관에서 뺀 사실을 적음 · 자기시험")
 
 
+def t547_heavy_rounds_step_back_when_the_pc_is_out_of_memory():
+    """[547] 메모리가 바닥이면 무거운 회차가 물러난다 (2026-11-21 형님 지시).
+
+    형님 지시: "마우스 드래그하면 맨날 뚝뚝 귾겨서 캡처 하기가 너무 불편하고 다른
+    작업 하기 불편한데 팝업창 띄우지 말고 전부 백그라운드에서 띄워서 작업하게
+    알고리즘 구현해"
+
+    ★ 재고 나서 만든 것이라, 재는 것도 **그 재본 사실**이다([67]).
+      실측 2026-11-21: 창 숨기기가 빠진 자리 **0곳**(팝업은 우리 것이 아니었다) ·
+      총 32,328MB 중 **남음 1,061MB**(메모리 바닥이 진짜 원인).
+
+    ★ 글자로 안 재고 **불러서 결과로 잰다**([295]).
+    ★ 진짜 자국 파일(`reports/PC조용.json`)에는 **한 글자도 안 쓴다**([247]) —
+      `MARK` 를 임시 경로로 갈고 `finally` 로 되돌린다([371] — 모듈 속성은
+      프로세스 전체의 것이다).
+    ★ 계기 자신도 시험한다([272]) — 문을 실제로 빼서 잡히는지 본다.
+    """
+    import io
+    import os
+    import tempfile
+    import time
+    from pathlib import Path
+
+    import pc_quiet as pq
+
+    real_mark = pq.MARK
+    real_low = pq.LOW_MB
+    real_starve = pq.STARVE_HOURS
+    real_mem = pq.mem_state
+    real_env = {k: os.environ.get(k) for k in ("COUPANG_PC_QUIET",)}
+    tmpdir = tempfile.mkdtemp(prefix="pcquiet_t547_")
+    before = real_mark.read_bytes() if real_mark.exists() else None
+    try:
+        pq.MARK = Path(tmpdir) / "PC조용.json"
+        os.environ.pop("COUPANG_PC_QUIET", None)
+
+        # ① 메모리를 못 재면 **막지 않는다**([169]·[417]) — 회차가 조용히
+        #    멈추는 것이 형님 PC 가 잠깐 버벅이는 것보다 나쁘다.
+        pq.mem_state = lambda: {"못읽음": "시험"}
+        go, why = pq.check("무거운단계")
+        assert go, "메모리를 못 읽었는데 막았다: %s" % why
+        assert "못 재서" in why, why
+
+        # ② 바닥이면 무거운 단계는 **물러난다**.
+        pq.LOW_MB = 2048
+        pq.mem_state = lambda: {"총MB": 32000, "남음MB": 900, "여유율": 2.8, "판정": "바닥"}
+        go, why = pq.check("무거운단계")
+        assert not go, "메모리가 900MB 인데 안 막았다: %s" % why
+        assert "900MB" in why, "남은 메모리를 숫자로 안 적었다([169]): %s" % why
+
+        # ③ 가벼운(읽기만) 단계는 안 막는다 — 좁히는 것도 고장이다([172]).
+        go, why = pq.check("가벼운단계", weight="light")
+        assert go, why
+
+        # ④ 형님이 지금 명령한 것은 안 막는다.
+        go, why = pq.check("사람단계", human=True)
+        assert go, why
+
+        # ⑤ 사람이 껐으면 아무것도 안 막는다([126] 되돌리기 한 줄).
+        os.environ["COUPANG_PC_QUIET"] = "0"
+        go, why = pq.check("무거운단계")
+        assert go, why
+        os.environ.pop("COUPANG_PC_QUIET", None)
+
+        # ⑥ 자국이 쌓이고, 쌓이는 자리는 **하나다**([162]).
+        #    `guard` 를 불러도 `check` 와 같은 한 자리에만 적힌다.
+        n0 = _t547_count(pq, "무거운단계")
+        pq.guard("무거운단계")
+        n1 = _t547_count(pq, "무거운단계")
+        assert n1 == n0 + 1, "guard 가 자국을 한 번만 안 쌓았다: %d -> %d" % (n0, n1)
+
+        # ⑦ ★ 미루기만 하는 문은 없는 문과 같다([293]·[219]) —
+        #    굶주림 한도를 넘으면 **그때는 돈다**.
+        pq.STARVE_HOURS = 0.0
+        go, why = pq.check("무거운단계")
+        assert go, "굶주렸는데도 계속 막았다 — 그 단계는 영영 안 돈다: %s" % why
+        assert "밀렸다" in why, why
+        # 돌았으면 굶주림 시계가 풀린다 — 안 풀면 한 번 밀린 단계가 영영 '굶었다'다.
+        rec = (_t547_mark(pq).get("미룬단계") or {}).get("무거운단계") or {}
+        assert "처음밀린때" not in rec, "돌았는데 굶주림 시계가 남았다: %r" % rec
+        pq.STARVE_HOURS = real_starve
+
+        # ⑧ ★ 계기 자기시험([272]) — 바닥 판정을 떼면 ② 가 잡아야 한다.
+        caught = False
+        saved = pq.should_yield
+        try:
+            pq.should_yield = lambda step, weight="heavy", human=False: (False, "문을 뺐다")
+            pq.mem_state = lambda: {"총MB": 32000, "남음MB": 900, "여유율": 2.8, "판정": "바닥"}
+            go, _ = pq.check("무거운단계2")
+            assert go, "목이 안 걸렸다 — 이 자기시험은 아무것도 안 재고 있다"
+            caught = True
+        finally:
+            pq.should_yield = saved
+        assert caught
+
+        # ⑩ ★ **안 막는 갈래에서는 메모리를 재지 않는다**([168]).
+        #    처음에 자국에도 `mem_state()` 를 불렀더니 human·light 갈래에서도
+        #    PowerShell 왕복이 생겨 **관문 [209](동시 중복 인스턴스)가 깨졌다** —
+        #    회차 앞에 비싼 측정을 심으면 타이밍에 민감한 자리가 같이 흔들린다.
+        #    글자로는 못 잰다([295]) : `_ps` 를 목으로 갈아 **부른 횟수**를 센다.
+        pq.mem_state = real_mem          # 진짜를 쓴다 — 캐시 길도 같이 재야 한다
+        pq._MEM_CACHE["값"] = None
+        calls = []
+        saved_ps = pq._ps
+        try:
+            pq._ps = lambda cmd, timeout=20: (calls.append(cmd), "")[1]
+            pq.check("값싼단계", human=True)
+            assert not calls, "사람 명령 갈래인데 메모리를 쟀다([168]): %d번" % len(calls)
+            pq.check("값싼단계2", weight="light")
+            assert not calls, "가벼운 단계인데 메모리를 쟀다([168]): %d번" % len(calls)
+            # 무거운 갈래는 한 번만 — 같은 회차에서 두 번 물어도 캐시가 받는다.
+            pq.check("비싼단계")
+            once = len(calls)
+            assert once == 1, "무거운 갈래가 메모리를 %d번 쟀다 — 한 번이어야 한다" % once
+            pq.check("비싼단계")
+            assert len(calls) == once,                 "같은 회차에서 또 쟀다 — 캐시가 안 걸렸다([168]): %d번" % len(calls)
+        finally:
+            pq._ps = saved_ps
+            pq._MEM_CACHE["값"] = None
+
+        # ⑨ 살아 있는 부모의 콘솔 껍데기는 **세지 않는다**([104]).
+        #    실제 목록을 한 번 불러, 센 것이 전부 '부모 죽음'인지 본다.
+        rows = pq.orphan_consoles()
+        assert isinstance(rows, list), type(rows)
+        for r in rows:
+            assert "pid" in r and "parent" in r, r
+        # 미리보기는 아무것도 안 죽인다 — 그것이 계약이다.
+        got = pq.reap_orphan_consoles(apply=False)
+        assert got.get("거둠") == [] and got.get("적용") is False, got
+    finally:
+        pq.MARK = real_mark
+        pq.LOW_MB = real_low
+        pq.STARVE_HOURS = real_starve
+        pq.mem_state = real_mem
+        for k, v in real_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        try:
+            import shutil
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        except Exception:
+            pass
+
+    # ⑩ ★ 실측 증거는 한 글자도 안 바뀌었다([247]).
+    after = real_mark.read_bytes() if real_mark.exists() else None
+    assert after == before, "검증이 진짜 자국 파일(reports/PC조용.json)을 건드렸다"
+
+    # ⑪ ★ 배선이 있는 것과 그것이 도는 것은 다른 말이다([328]) —
+    #     부르는 곳이 없으면 위 전부가 뜻이 없다.
+    ap = io.open(os.path.join(ROOT, "automation_pipeline.py"), encoding="utf-8").read()
+    body = ap.split("def run_once(", 1)[1].split("def ", 1)[0]
+    assert "pc_quiet" in body, "증분 회차(5분)가 메모리 양보 문을 안 탄다([328])"
+    assert "deferred_memory" in body, "물러난 이유를 회차가 안 말한다([169])"
+    assert "human=force" in body, "사람이 force 로 부른 것까지 막는다 — 안 된다([172])"
+
+    wd = io.open(os.path.join(ROOT, "watchdog.py"), encoding="utf-8").read()
+    wd_main = wd.split("def main(", 1)[1]
+    assert "reap_dead_consoles," in wd_main, \
+        "콘솔 껍데기 거두기가 워치독 단계 목록에 안 들려 있다([328])"
+
+    print("  ✔ [547] 메모리 바닥이면 무거운 회차가 물러남 — 못 재면 안 막음 · "
+          "가벼운 단계·사람 명령은 통과 · 굶으면 그때는 돎 · 자국 한 자리 · "
+          "안 막는 갈래는 메모리도 안 잼 · 배선 2곳 · 진짜 자국 안 건드림 · 자기시험")
+
+
+def _t547_mark(pq):
+    import io
+    import json
+    try:
+        return json.loads(io.open(pq.MARK, encoding="utf-8").read())
+    except Exception:
+        return {}
+
+
+def _t547_count(pq, step):
+    return int(((_t547_mark(pq).get("미룬단계") or {}).get(step) or {}).get("횟수") or 0)
+
+
 def t192_synthetic_check_is_harmless():
     """[192] 합성검증 전후 공유·추적 산출물의 바이트가 그대로다.
 
@@ -52977,6 +53157,7 @@ if __name__ == "__main__":
     t544_private_business_stays_out_of_company_outputs()
     t545_kakao_apply_tidies_desktop_only_when_z_has_same_bytes()
     t546_invoice_cancel_watch_pairs_before_reissue()
+    t547_heavy_rounds_step_back_when_the_pc_is_out_of_memory()
     t533_camp_standard_archive_key_falls_back_to_project()
     t192_synthetic_check_is_harmless()
     check_numbers_unique()

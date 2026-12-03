@@ -1262,6 +1262,20 @@ class AutomationPipeline:
                 "status": "deferred_daily",
                 "message": "일일대조가 원본을 읽는 중이라 증분 갱신을 다음 회차로 미룹니다",
             }
+        # 형님 PC 메모리가 바닥이면 이 회차를 다음으로 미룬다(2026-11-21 지시).
+        # 이 회차는 Z:(SMB) 를 긁어서, 메모리가 꽉 찬 PC 에서는 윈도우가 디스크로
+        # 스왑하고 그때 마우스 드래그·화면 캡처가 끊긴다 — 사람 작업이 먼저다.
+        # 판정은 pc_quiet 한 곳이 한다([162]) · force(사람 명령)는 안 막는다.
+        try:
+            import pc_quiet as _pq
+            _go, _why = _pq.check("증분 자동화 회차", human=force)
+        except Exception as exc:
+            # 못 빌려도 회차를 안 죽인다 — 모를 때는 도는 쪽이다([169]).
+            # ⚠ 오타·import 실패도 여기 걸리므로 조용히 넘기지 않고 자국에 적는다([355]).
+            _go, _why = True, "pc_quiet 를 못 불렀다(%s) — 막지 않는다" % exc
+            self.state["pc_quiet_error"] = _why
+        if not _go:
+            return {"ok": True, "status": "deferred_memory", "message": _why}
         if not self._acquire_run():
             return {"ok": True, "status": "already_running", "message": "자동화가 이미 실행 중입니다"}
         started = _now()

@@ -737,6 +737,43 @@ def share_to_cashflow(dry):
 _SHARE_LAST = None
 
 
+def reap_dead_consoles(dry):
+    """부모가 죽은 콘솔 껍데기(conhost)를 거둔다 — **형님 화면이 끊기지 않게**
+    (2026-11-21 지시 "팝업창 띄우지 말고 전부 백그라운드에서").
+
+    ★ 재고 나서 만들었다([67]) — **우리가 창을 띄우는 자리는 0곳이었다.**
+      실측 2026-11-21: 본체 코드에서 자식을 띄우며 창 숨기기를 안 거치는 자리 0곳 ·
+      우리 python 은 전부 `pythonw` · 안 죽고 남은 우리 좀비 0개.
+      진짜 원인은 **메모리 바닥**이었다(32,328MB 중 남음 1,061MB) — 그러면 윈도우가
+      디스크로 스왑하고 마우스 드래그·화면 캡처가 끊긴다.
+      거기서 conhost 99개가 852MB 를 쥐고 있었다.
+
+    ★ **살아 있는 부모의 것은 절대 안 거둔다**([104]) — 거두면 그 창이 깨진다.
+      실측으로 그때 99개 중 **거둘 수 있는 것은 7개(7MB)뿐**이었다. 작다 —
+      그래서 이 단계는 **청소지 해결이 아니다.** 큰 것은 사람이 창을 닫아야 한다.
+    ★ **없으면 아무 말도 안 한다**([170]) — 30분마다 '0개'가 뜨면 아무도 안 읽는다.
+    ★ 못 불러도 회차를 안 죽인다([169])."""
+    try:
+        import pc_quiet
+    except Exception as exc:
+        return "콘솔 껍데기 정리: 못 불렀다(%s)" % exc
+    try:
+        r = pc_quiet.reap_orphan_consoles(apply=not dry)
+    except Exception as exc:
+        return "콘솔 껍데기 정리: 실패(%s)" % exc
+    if not r.get("찾음"):
+        return ""                      # 조용히([170])
+    if dry:
+        return "콘솔 껍데기 %d개 · %dMB (미리보기)" % (r["찾음"], r["메모리MB"])
+    got, bad = len(r.get("거둠") or []), len(r.get("못거둠") or [])
+    if not got:
+        return ""                      # 하나도 못 거뒀으면 조용히 — 다음 회차가 다시 본다
+    msg = "콘솔 껍데기 %d개 거둠(%dMB 쥐고 있었다)" % (got, r["메모리MB"])
+    if bad:
+        msg += " · 못 거둔 것 %d개" % bad
+    return msg
+
+
 def lock_ledger_archive(dry):
     """관리대장 보관본이 안 잠겨 있으면 잠근다 — **엑셀은 저장용이다**(2026-08-28 지시).
 
@@ -1637,6 +1674,9 @@ def main():
              # ★ 엑셀은 저장용이다 — 어느 도구가 만든 새 보관본이든
              #   여기서 잠근다(2026-08-28 지시 · `[477]`).
              lock_ledger_archive,
+             # ★ 부모가 죽은 콘솔 껍데기 거두기 — 형님 화면이 끊기지 않게
+             #   (2026-11-21 지시). 살아 있는 창은 안 건드린다([104]).
+             reap_dead_consoles,
              # ★ UNI-CashFlow 와 나눌 자료를 공유 DB 에 내보낸다
              #   (2026-10-10 형님 지시 "앞으로 쭉"). 읽기 전용 + 가운데 파일만 쓴다.
              share_to_cashflow,
